@@ -11,6 +11,7 @@ import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
+import de.robv.android.xposed.callbacks.XCallback
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.util.concurrent.ConcurrentHashMap
 
@@ -100,9 +101,10 @@ class StepHook : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName == "com.stepspoofer") return
+        XposedBridge.log("StepSpoofer: loaded into ${lpparam.packageName}")
 
         // 1. Provide virtual step sensors when emulator lacks hardware step sensors
-        XposedBridge.hookAllMethods(SensorManager::class.java, "getDefaultSensor", object : XC_MethodHook() {
+        XposedBridge.hookAllMethods(SensorManager::class.java, "getDefaultSensor", object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             override fun afterHookedMethod(param: MethodHookParam) {
                 if (param.result != null) return
                 val type = param.args.firstOrNull() as? Int ?: return
@@ -111,7 +113,7 @@ class StepHook : IXposedHookLoadPackage {
             }
         })
 
-        XposedBridge.hookAllMethods(SensorManager::class.java, "getSensorList", object : XC_MethodHook() {
+        XposedBridge.hookAllMethods(SensorManager::class.java, "getSensorList", object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val type = param.args.firstOrNull() as? Int ?: return
                 @Suppress("UNCHECKED_CAST")
@@ -134,8 +136,8 @@ class StepHook : IXposedHookLoadPackage {
             }
         })
 
-        // 2. Intercept registerListener and emit simulated step events
-        XposedBridge.hookAllMethods(SensorManager::class.java, "registerListener", object : XC_MethodHook() {
+        // 2. Intercept registerListener with highest priority so other sensor hooks cannot override it
+        XposedBridge.hookAllMethods(SensorManager::class.java, "registerListener", object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val listener = param.args.firstOrNull { it is SensorEventListener } as? SensorEventListener ?: return
                 val sensor = param.args.firstOrNull { it is Sensor } as? Sensor ?: return
@@ -143,6 +145,16 @@ class StepHook : IXposedHookLoadPackage {
 
                 val handler = (param.args.firstOrNull { it is Handler } as? Handler)
                     ?: Handler(Looper.getMainLooper())
+                param.setObjectExtra("step_listener", listener)
+                param.setObjectExtra("step_sensor", sensor)
+                param.setObjectExtra("step_handler", handler)
+                param.result = true
+            }
+
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val listener = param.getObjectExtra("step_listener") as? SensorEventListener ?: return
+                val sensor = param.getObjectExtra("step_sensor") as? Sensor ?: return
+                val handler = param.getObjectExtra("step_handler") as? Handler ?: return
 
                 // Cancel any previous loop for this listener
                 activeRunnables.remove(listener)?.let { (oldHandler, oldRunnable) ->
@@ -170,7 +182,7 @@ class StepHook : IXposedHookLoadPackage {
         })
 
         // 3. Clean up on unregisterListener
-        XposedBridge.hookAllMethods(SensorManager::class.java, "unregisterListener", object : XC_MethodHook() {
+        XposedBridge.hookAllMethods(SensorManager::class.java, "unregisterListener", object : XC_MethodHook(XCallback.PRIORITY_HIGHEST) {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val listener = param.args.firstOrNull { it is SensorEventListener } as? SensorEventListener ?: return
                 val sensor = param.args.firstOrNull { it is Sensor } as? Sensor
