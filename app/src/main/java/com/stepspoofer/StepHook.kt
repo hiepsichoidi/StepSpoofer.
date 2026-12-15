@@ -14,19 +14,32 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XCallback
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
 
 class StepHook : IXposedHookLoadPackage {
 
     companion object {
-        // ~2.94 steps/sec (~176 steps/min) — natural running cadence for ~5:00-5:30 pace
-        private const val STEP_INTERVAL_MS = 340L
-        private val startTimeMs = SystemClock.elapsedRealtime()
+        // Based on observed 340ms/step -> 05:17/km:
+        // ~390ms/step -> ~06:00/km, ~515ms/step -> ~08:00/km
+        private const val MIN_STEP_INTERVAL_MS = 390L
+        private const val MAX_STEP_INTERVAL_MS = 515L
         private const val INITIAL_STEPS = 100L
+
+        private val totalSteps = AtomicLong(INITIAL_STEPS)
+        private val lastStepTimeMs = AtomicLong(0L)
+        @Volatile
+        private var nextDelayMs = Random.nextLong(MIN_STEP_INTERVAL_MS, MAX_STEP_INTERVAL_MS + 1)
         private val activeRunnables = ConcurrentHashMap<SensorEventListener, Pair<Handler, Runnable>>()
 
-        private fun currentTotalSteps(): Long {
-            val elapsed = (SystemClock.elapsedRealtime() - startTimeMs).coerceAtLeast(0L)
-            return INITIAL_STEPS + (elapsed / STEP_INTERVAL_MS)
+        private fun nextStepState(): Pair<Long, Long> {
+            val now = SystemClock.elapsedRealtime()
+            val prev = lastStepTimeMs.get()
+            if (now - prev >= (nextDelayMs - 10L) && lastStepTimeMs.compareAndSet(prev, now)) {
+                totalSteps.incrementAndGet()
+                nextDelayMs = Random.nextLong(MIN_STEP_INTERVAL_MS, MAX_STEP_INTERVAL_MS + 1)
+            }
+            return totalSteps.get() to nextDelayMs
         }
 
         private val virtualStepCounter: Sensor? by lazy {
@@ -163,15 +176,16 @@ class StepHook : IXposedHookLoadPackage {
 
                 val runnable = object : Runnable {
                     override fun run() {
+                        val (steps, delayMs) = nextStepState()
                         val value = if (sensor.type == Sensor.TYPE_STEP_COUNTER) {
-                            currentTotalSteps().toFloat()
+                            steps.toFloat()
                         } else {
                             1.0f
                         }
                         createSensorEvent(sensor, value)?.let { event ->
                             runCatching { listener.onSensorChanged(event) }
                         }
-                        handler.postDelayed(this, STEP_INTERVAL_MS)
+                        handler.postDelayed(this, delayMs)
                     }
                 }
 
