@@ -13,14 +13,20 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 class StepHook : IXposedHookLoadPackage {
 
     companion object {
-        private const val STEP_INTERVAL_MS = 500L // 2 steps per second
-        private val totalSteps = AtomicLong(100L)
+        // ~2.94 steps/sec (~176 steps/min) — natural running cadence for ~5:00-5:30 pace
+        private const val STEP_INTERVAL_MS = 340L
+        private val startTimeMs = SystemClock.elapsedRealtime()
+        private const val INITIAL_STEPS = 100L
         private val activeRunnables = ConcurrentHashMap<SensorEventListener, Pair<Handler, Runnable>>()
+
+        private fun currentTotalSteps(): Long {
+            val elapsed = (SystemClock.elapsedRealtime() - startTimeMs).coerceAtLeast(0L)
+            return INITIAL_STEPS + (elapsed / STEP_INTERVAL_MS)
+        }
 
         private val virtualStepCounter: Sensor? by lazy {
             createVirtualSensor(
@@ -146,7 +152,7 @@ class StepHook : IXposedHookLoadPackage {
                 val runnable = object : Runnable {
                     override fun run() {
                         val value = if (sensor.type == Sensor.TYPE_STEP_COUNTER) {
-                            totalSteps.incrementAndGet().toFloat()
+                            currentTotalSteps().toFloat()
                         } else {
                             1.0f
                         }
