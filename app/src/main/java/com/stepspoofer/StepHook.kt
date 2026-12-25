@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XCallback
@@ -20,24 +21,52 @@ import kotlin.random.Random
 class StepHook : IXposedHookLoadPackage {
 
     companion object {
-        // Based on observed 340ms/step -> 05:17/km:
-        // ~390ms/step -> ~06:00/km, ~515ms/step -> ~08:00/km
-        private const val MIN_STEP_INTERVAL_MS = 390L
-        private const val MAX_STEP_INTERVAL_MS = 515L
+        // Tuned from observed data: 340ms -> ~05:17/km, 461ms -> ~09:20/km
+        // 360-425ms targets ~06:00-08:00/km
+        private const val DEFAULT_MIN_STEP_INTERVAL_MS = 360L
+        private const val DEFAULT_MAX_STEP_INTERVAL_MS = 425L
         private const val INITIAL_STEPS = 100L
+        private const val PREFS_RELOAD_INTERVAL_MS = 2000L
 
+        private val prefs by lazy {
+            XSharedPreferences("com.stepspoofer", MainActivity.PREFS_NAME).apply {
+                makeWorldReadable()
+            }
+        }
+        private val lastPrefsReloadMs = AtomicLong(0L)
         private val totalSteps = AtomicLong(INITIAL_STEPS)
         private val lastStepTimeMs = AtomicLong(0L)
         @Volatile
-        private var nextDelayMs = Random.nextLong(MIN_STEP_INTERVAL_MS, MAX_STEP_INTERVAL_MS + 1)
+        private var nextDelayMs = Random.nextLong(
+            DEFAULT_MIN_STEP_INTERVAL_MS,
+            DEFAULT_MAX_STEP_INTERVAL_MS + 1
+        )
         private val activeRunnables = ConcurrentHashMap<SensorEventListener, Pair<Handler, Runnable>>()
+
+        private fun currentDelayRange(): Pair<Long, Long> {
+            val now = SystemClock.elapsedRealtime()
+            val prevReload = lastPrefsReloadMs.get()
+            if (now - prevReload >= PREFS_RELOAD_INTERVAL_MS &&
+                lastPrefsReloadMs.compareAndSet(prevReload, now)
+            ) {
+                runCatching { prefs.reload() }
+            }
+            val minMs = runCatching {
+                prefs.getLong(MainActivity.KEY_MIN_DELAY_MS, DEFAULT_MIN_STEP_INTERVAL_MS)
+            }.getOrDefault(DEFAULT_MIN_STEP_INTERVAL_MS).coerceAtLeast(100L)
+            val maxMs = runCatching {
+                prefs.getLong(MainActivity.KEY_MAX_DELAY_MS, DEFAULT_MAX_STEP_INTERVAL_MS)
+            }.getOrDefault(DEFAULT_MAX_STEP_INTERVAL_MS).coerceAtLeast(minMs)
+            return minMs to maxMs
+        }
 
         private fun nextStepState(): Pair<Long, Long> {
             val now = SystemClock.elapsedRealtime()
             val prev = lastStepTimeMs.get()
             if (now - prev >= (nextDelayMs - 10L) && lastStepTimeMs.compareAndSet(prev, now)) {
                 totalSteps.incrementAndGet()
-                nextDelayMs = Random.nextLong(MIN_STEP_INTERVAL_MS, MAX_STEP_INTERVAL_MS + 1)
+                val (minMs, maxMs) = currentDelayRange()
+                nextDelayMs = Random.nextLong(minMs, maxMs + 1)
             }
             return totalSteps.get() to nextDelayMs
         }

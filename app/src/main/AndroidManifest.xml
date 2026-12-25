@@ -10,10 +10,22 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Spoofs TYPE_STEP_COUNTER and TYPE_STEP_DETECTOR sensors for emulators" />
+            android:value="Spoofs TYPE_STEP_COUNTER and TYPE_STEP_DETECTOR sensors with configurable cadence" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
+        <meta-data
+            android:name="xposedsharedprefs"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>
